@@ -1,0 +1,10 @@
+# /etc/default/platend — overrides for the platen daemon (see `platend --help` and docs/install.md)
+#PLATEN_LISTEN=127.0.0.1:8480
+# pin one scanner by its SANE name (`scanimage -L`); default: the first local scanner
+#PLATEN_DEVICE=pixma:04A91912_123456
+#PLATEN_ALLOW_HOST=scanner.example.org
+#PLATEN_JOBS=2
+#RUST_LOG=info,platend=debug
+# A data dir outside /var/lib/platen is read-only for the service (ProtectSystem=strict):
+# also run `sudo systemctl edit platend` and add  [Service]  ReadWritePaths=/srv/scans
+#PLATEN_DATA_DIR=/srv/scans

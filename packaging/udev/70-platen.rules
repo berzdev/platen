@@ -1,0 +1,7 @@
+# platen: give the "scanner" group (the platend service user is in it) read/write access to every
+# USB or SCSI scanner that SANE knows. SANE's own rules (49/60/65-*sane*.rules, shipped with
+# libsane1 / sane-backends) set libsane_matched; Debian and Ubuntu already add the same ACL,
+# Fedora and Arch only give access to the logged-in desktop user.
+ACTION=="remove", GOTO="platen_end"
+ENV{DEVNAME}!="", ENV{libsane_matched}=="yes", RUN+="/usr/bin/setfacl -m g:scanner:rw $env{DEVNAME}"
+LABEL="platen_end"

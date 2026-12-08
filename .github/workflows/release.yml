@@ -1,0 +1,118 @@
+name: Release
+# Push a tag like v0.2.0 (matching the version in Cargo.toml) to build, test and publish a release.
+# The highlights come from the annotated tag message, else from .github/release-highlights.md.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm --prefix web ci
+      - run: npm --prefix web run build
+      - uses: actions/upload-artifact@v7
+        with: { name: web-dist, path: web/dist }
+
+  build:
+    needs: web
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    # built on Ubuntu 22.04, so the binary runs on glibc 2.35+ (Ubuntu 22.04, Debian 12 / Raspberry Pi OS bookworm and newer)
+    container: ubuntu:22.04
+    steps:
+      # a C linker for rustc; no SANE headers needed (libsane is loaded at run time)
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            build-essential ca-certificates curl git make python3
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: web-dist, path: web/dist }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: "1.96.1" }
+      - name: tag matches the crate version
+        run: |
+          v="$(cargo pkgid -p platend | sed 's/.*[#@]//')"
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME != Cargo.toml version $v"; exit 1; }
+      - run: cargo build --release --locked
+      - run: make package
+      - uses: actions/upload-artifact@v7
+        with: { name: "tarball-${{ matrix.arch }}", path: "dist/platen-*.tar.gz" }
+
+  # the real installer on a real systemd machine, for both architectures
+  install-test:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: "tarball-${{ matrix.arch }}" }
+      - run: tar -xzf platen-*-linux-${{ matrix.arch }}.tar.gz
+      - run: sudo bash platen/packaging/install.sh
+      - name: service is up, worker and OCR available
+        run: |
+          systemctl is-active platend
+          for i in $(seq 30); do
+            s="$(curl -fsS http://127.0.0.1:8480/api/status || true)"
+            echo "$s" | jq -e '.worker.available and .worker.ocr' >/dev/null && break
+            sleep 1
+          done
+          echo "$s" | jq '{version, worker, scanner: .scanner.message}'
+          echo "$s" | jq -e '.worker.available and .worker.ocr'
+          # no scanner on the runner: platend must still run and report why
+          echo "$s" | jq -e '.scanner.connected == false and (.scanner.message | length > 0)'
+      - run: sudo bash /opt/platen/packaging/install.sh --uninstall --purge
+      - if: failure()
+        run: sudo journalctl -u platend -n 50 --no-pager || true
+
+  release:
+    needs: install-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "tarball-*", path: dist, merge-multiple: true }
+      - name: checksums and release notes
+        run: |
+          cd dist && sha256sum platen-*.tar.gz > SHA256SUMS && cat SHA256SUMS && cd ..
+          # checkout may have stored the tag without its message: fetch the annotated tag itself
+          git fetch --force --depth=1 origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          msg="$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents)' | sed '/-----BEGIN/,$d')"
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" = tag ] && [ -n "$(echo "$msg" | tr -d '[:space:]')" ]; then
+            printf '## Highlights\n\n%s\n' "$msg" > highlights.md
+          else
+            cp .github/release-highlights.md highlights.md
+          fi
+          python3 - <<'EOF'
+          import os
+          tag = os.environ["GITHUB_REF_NAME"]
+          notes = open(".github/release-notes.md").read()
+          notes = notes.replace("{{HIGHLIGHTS}}", open("highlights.md").read().strip())
+          notes = notes.replace("{{CHECKSUMS}}", open("dist/SHA256SUMS").read().strip())
+          notes = notes.replace("{{TAG}}", tag).replace("{{VERSION}}", tag.removeprefix("v"))
+          open("notes.md", "w").write(notes)
+          EOF
+          cat notes.md
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/platen-*.tar.gz dist/SHA256SUMS \
+            --verify-tag --title "platen ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes

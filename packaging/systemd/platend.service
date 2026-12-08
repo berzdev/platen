@@ -1,0 +1,48 @@
+[Unit]
+Description=platen flatbed scanner daemon
+Documentation=https://github.com/berzdev/platen
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=platen
+Group=platen
+# USB scanner access (see /etc/udev/rules.d/70-platen.rules)
+SupplementaryGroups=scanner
+Environment=PLATEN_DATA_DIR=/var/lib/platen
+Environment=PLATEN_LISTEN=0.0.0.0:8480
+Environment=PLATEN_PYTHON=/opt/platen/venv/bin/python
+EnvironmentFile=-/etc/default/platend
+ExecStart=/opt/platen/platend
+Restart=always
+RestartSec=2
+StateDirectory=platen
+
+# hardening: the daemon only needs the scanner, its data dir and the network (network scanners
+# via the escl/airscan backends; airscan also talks to avahi over D-Bus)
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+# USB scanners (libusb opens /dev/bus/usb/*); SCSI scanners would also need  DeviceAllow=char-sg rw
+DeviceAllow=char-usb_device rw
+DevicePolicy=closed
+# Everything else is read-only (ProtectSystem=strict). A custom PLATEN_DATA_DIR must be added
+# with a drop-in, not here (this file is replaced on upgrade):
+#   sudo systemctl edit platend   ->   [Service]
+#                                      ReadWritePaths=/srv/scans
+ReadWritePaths=/var/lib/platen
+
+[Install]
+WantedBy=multi-user.target

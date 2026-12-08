@@ -1,0 +1,9 @@
+# platen worker: pip install -r requirements.txt   (or the Debian/Ubuntu packages, see docs/processing.md)
+numpy>=1.24
+opencv-python-headless>=4.6
+Pillow>=9
+img2pdf>=0.4
+# optional, from the OS (not pip): tesseract-ocr (+ osd data, shipped with it) for the text
+# orientation of documents; ocrmypdf + tesseract-ocr-<lang> for searchable PDFs
+# tests only:
+# pytest
